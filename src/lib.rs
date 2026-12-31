@@ -1,6 +1,17 @@
 //! Closed-world queries over facts and conjunctive rules.
 //!
 //! Search backtracks. A failed query names the gap.
+//!
+//! ```
+//! use closed_kb::{parse_program, parse_query, query, Answer, Budget, Gap};
+//!
+//! let program = parse_program("parent(tom, bob).").unwrap();
+//! let goals = parse_query("parent(tom, ann)").unwrap();
+//! match query(&program, &goals, Budget::default()) {
+//!     Answer::No(Gap::NoMatch { goal }) => assert_eq!(goal, "parent(tom, ann)"),
+//!     other => panic!("{other:?}"),
+//! }
+//! ```
 
 #![forbid(unsafe_code)]
 

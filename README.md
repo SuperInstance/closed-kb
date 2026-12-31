@@ -1,15 +1,107 @@
 # closed-kb
 
-A small closed-world store of facts and conjunctive rules.
+`closed-kb` answers questions over facts and rules that are already written. The world is closed: a predicate that exists, with no matching clause, is a failed match. A predicate that was never defined is a different failure. Search backtracks, so the order of facts does not hide a later answer.
 
-The query language accepts atoms, integers, variables, quoted atoms, conjunction, and the integer comparisons `lt`, `le`, `gt`, `ge`, and `eq`. Comparisons succeed only when both sides are ground integers.
+This crate does not read documents, lift NMEA, or open a network endpoint.
 
-Search backtracks through a conjunction. Fact order does not decide success when a later clause can still satisfy the query.
+## Install
 
-A failed query names a gap:
+```sh
+cargo add closed-kb
+```
 
-- `unknown predicate` when no clause head and no comparison builtin uses that name and arity
-- `no match` for the inner goal that blocked the query, with variables replaced by the values already bound
-- `budget` when the step or depth limit stops the search
+Library name: `closed_kb`.
 
-A successful query returns the first binding set. This crate does not lift documents, open endpoints, or emit hardware.
+## Level 1 — ask a fact
+
+```rust
+use closed_kb::{parse_program, parse_query, query, Answer, Budget};
+
+let program = parse_program("parent(tom, bob).").unwrap();
+let goals = parse_query("parent(tom, bob)").unwrap();
+match query(&program, &goals, Budget::default()) {
+    Answer::Yes { bindings } => println!("yes {bindings:?}"),
+    Answer::No(gap) => println!("no {gap:?}"),
+}
+```
+
+A missing fact names the goal:
+
+```text
+parent(tom, bob).
+?- parent(tom, ann)
+=> no match parent(tom, ann)
+```
+
+An unknown predicate is separate:
+
+```text
+?- mother(tom, ann)
+=> unknown predicate mother/2
+```
+
+## Level 2 — rules, variables, and comparisons
+
+```prolog
+depth_mm(nmea2, 1500).
+shallow_depth(S) :- depth_mm(S, D), lt(D, 2000).
+```
+
+```rust
+let goals = parse_query("shallow_depth(nmea2)").unwrap();
+```
+
+Variables start with an uppercase letter or `_`. Atoms start with a lowercase letter, or they are single-quoted. Quoted atoms may contain commas, which is how a lifted NMEA sentence is stored.
+
+Comparisons are `lt`, `le`, `gt`, `ge`, and `eq`. Both sides must be ground integers. `lt(D, 2000)` fails while `D` is unbound. It does not search for a number.
+
+## Level 3 — backtracking
+
+```prolog
+parent(tom, liz).
+parent(tom, bob).
+parent(bob, ann).
+grandparent(X, Z) :- parent(X, Y), parent(Y, Z).
+```
+
+`grandparent(tom, ann)` succeeds even though the first `parent(tom, Y)` binds `Y` to `liz`. The solver returns to `parent` and tries `bob`. A first-success engine can miss that answer when the dead-end fact is listed first.
+
+The battle test checks both fact orders, and a three-hop path that needs the second edge.
+
+## Level 4 — gaps, budgets, and the occurs check
+
+A failed query returns one gap:
+
+| Gap | When |
+|---|---|
+| `UnknownPredicate { pred, arity }` | no clause head and no comparison builtin has that name and arity, including predicates reached through rule bodies |
+| `NoMatch { goal }` | the inner goal that blocked the query, with variables replaced by values already bound |
+| `Budget` | the step or depth limit stopped the search |
+
+Example: depth `1500` and the rule `ge(D, 2000)` fails as `no match ge(1500, 2000)`.
+
+Default budget: 10,000 steps and depth 64. Left recursion such as `loop(X) :- loop(X).` returns `Budget` instead of running forever.
+
+Unification has an occurs check. `p(X, X)` does not unify with `p(Y, f(Y))`, because that would require `Y = f(Y)`.
+
+A successful query returns the first binding set only. This engine does not enumerate every answer.
+
+## What a yes answer does not prove
+
+`Yes` means the written clauses derive the query under the closed-world rule. It does not mean a document was retrieved, a sensor was right, or a missing fact was merely unknown to the author. If the fact was never written, the closed world treats it as absent.
+
+## For agents
+
+1. Parse with `parse_program` and `parse_query`. A syntax error is not a `No` answer.
+2. On `Answer::No`, branch on the gap. `UnknownPredicate` means the program is incomplete. `NoMatch` means the goal is known and underivable. `Budget` means the search was cut off.
+3. Do not treat `Budget` as a missing fact.
+4. Load facts from `nmea-lift` only through `facts_as_lines`, so atoms stay quoted.
+5. Read [docs/guide.md](docs/guide.md) and [docs/agents.md](docs/agents.md).
+
+## Language limits
+
+No cut, no lists, no disjunction, no negation, no `assert`, no floating point. Conjunction is the comma. Each clause ends with `.`. Comments start with `%`.
+
+## License
+
+MIT OR Apache-2.0.
