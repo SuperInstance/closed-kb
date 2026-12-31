@@ -1,4 +1,6 @@
-use closed_kb::{parse_program, parse_query, query, Answer, Budget, Gap, Term};
+use closed_kb::{
+    parse_program, parse_query, query, query_all, AllAnswers, Answer, Budget, Gap, Term,
+};
 
 fn ask(source: &str, text: &str) -> Answer {
     let program = parse_program(source).expect(source);
@@ -94,6 +96,51 @@ fn first_success_is_not_enough_for_a_three_hop_chain() {
 fn unground_comparison_does_not_succeed() {
     let answer = ask("depth_mm(nmea1, 10).", "lt(D, 20)");
     assert!(matches!(answer, Answer::No(_)), "{answer:?}");
+}
+
+#[test]
+fn two_parents_enumerate_both_children() {
+    let program = parse_program(
+        "
+        parent(tom, liz).
+        parent(tom, bob).
+        ",
+    )
+    .unwrap();
+    let goals = parse_query("parent(tom, Child)").unwrap();
+    match query_all(&program, &goals, Budget::default(), 8) {
+        AllAnswers::Complete { bindings } => {
+            assert_eq!(bindings.len(), 2);
+            assert_eq!(bindings[0].get("Child"), Some(&Term::Atom("liz".into())));
+            assert_eq!(bindings[1].get("Child"), Some(&Term::Atom("bob".into())));
+        }
+        other => panic!("expected both children, got {other:?}"),
+    }
+    match query(&program, &goals, Budget::default()) {
+        Answer::Yes { bindings } => {
+            assert_eq!(bindings.get("Child"), Some(&Term::Atom("liz".into())));
+        }
+        other => panic!("query must keep the first child, got {other:?}"),
+    }
+}
+
+#[test]
+fn enumeration_limit_of_one_reports_cutoff() {
+    let program = parse_program(
+        "
+        parent(tom, liz).
+        parent(tom, bob).
+        ",
+    )
+    .unwrap();
+    let goals = parse_query("parent(tom, Child)").unwrap();
+    match query_all(&program, &goals, Budget::default(), 1) {
+        AllAnswers::LimitReached { bindings } => {
+            assert_eq!(bindings.len(), 1);
+            assert_eq!(bindings[0].get("Child"), Some(&Term::Atom("liz".into())));
+        }
+        other => panic!("expected enumeration cutoff, got {other:?}"),
+    }
 }
 
 #[test]

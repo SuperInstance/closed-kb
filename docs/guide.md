@@ -12,6 +12,18 @@ The solver first tries the whole query with backtracking. If that fails, it find
 
 A conjunction is not a pipeline that keeps the first match. `parent(X, Y), parent(Y, Z)` may need a later `Y`. The battle tests place the dead-end parent first and still expect `grandparent(tom, ann)` to succeed.
 
+## First answer and every answer
+
+`query` stops at the first success. For `parent(tom, Child)` with facts `liz` then `bob`, that first set binds `Child` to `liz`. The second child is still in the program. Backtracking used it only when a later goal needed another `Y`.
+
+`query_all(program, goals, budget, limit)` continues the same search and records each distinct binding set for the query variables, in search order. A later proof that repeats a binding set is dropped. A ground query that succeeds once returns one empty map.
+
+`limit` caps how many answers are kept. If the search then finds one more distinct answer, the result is `LimitReached` with the answers collected so far. That flag is the report that enumeration was cut off. A limit equal to the number of answers is `Complete`, because the search finished.
+
+If the budget stops the search, `query_all` returns `No(Budget)`. That includes the case where one answer was already found and a later branch did not finish. Budget means not decided. It is not an empty list and not a complete list.
+
+Call `query` when one witness is enough. Call `query_all` when the caller needs the set: both children, every matching sensor, or a check that a second answer exists.
+
 ## Budgets
 
 Each goal resolution counts a step. Entering a rule counts depth. When either limit is hit, the answer is `Budget`. That answer means "not decided", not "false".

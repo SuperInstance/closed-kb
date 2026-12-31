@@ -35,6 +35,23 @@ pub enum Answer {
     No(Gap),
 }
 
+/// Result of enumerating distinct binding sets.
+///
+/// `Complete` means the search finished. `LimitReached` means `limit` stopped
+/// collection and at least one further distinct answer exists. `No(Gap::Budget)`
+/// means the search was cut off before it finished, even if some answers were
+/// already found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AllAnswers {
+    Complete {
+        bindings: Vec<BTreeMap<String, Term>>,
+    },
+    LimitReached {
+        bindings: Vec<BTreeMap<String, Term>>,
+    },
+    No(Gap),
+}
+
 /// Answer `goals` against `program`.
 pub fn query(program: &Program, goals: &[Goal], budget: Budget) -> Answer {
     if let Some(gap) = unknown_in_query(program, goals) {
@@ -50,20 +67,57 @@ pub fn query(program: &Program, goals: &[Goal], budget: Budget) -> Answer {
     let mut subst = BTreeMap::new();
     let query_vars = vars_in_goals(goals);
     match solver.solve(goals, &mut subst, 0) {
-        Solve::Yes => {
-            let mut bindings = BTreeMap::new();
-            for name in query_vars {
-                if let Some(term) = subst.get(&name) {
-                    bindings.insert(name.clone(), resolve_term(term, &subst));
-                } else {
-                    bindings.insert(name.clone(), Term::Var(name));
-                }
-            }
-            Answer::Yes { bindings }
-        }
+        Solve::Yes => Answer::Yes {
+            bindings: project_bindings(&query_vars, &subst),
+        },
         Solve::No if solver.budget_hit => Answer::No(Gap::Budget),
         Solve::No => Answer::No(diagnose(program, goals, budget)),
     }
+}
+
+/// Collect every distinct binding set for the query variables, in search order.
+///
+/// `limit` is the maximum number of answers to keep. If the search finds another
+/// distinct answer after that, the result is [`AllAnswers::LimitReached`].
+///
+/// A budget stop returns [`AllAnswers::No`] with [`Gap::Budget`]. That result is
+/// not a finished empty set and not a complete list.
+pub fn query_all(program: &Program, goals: &[Goal], budget: Budget, limit: usize) -> AllAnswers {
+    if let Some(gap) = unknown_in_query(program, goals) {
+        return AllAnswers::No(gap);
+    }
+    let mut solver = Solver {
+        program,
+        budget,
+        steps: 0,
+        next_var: 1,
+        budget_hit: false,
+    };
+    let mut subst = BTreeMap::new();
+    let query_vars = vars_in_goals(goals);
+    let mut answers = Vec::new();
+    match solver.solve_all(goals, &mut subst, 0, &query_vars, limit, &mut answers) {
+        Enum::Budget => AllAnswers::No(Gap::Budget),
+        Enum::Limit => AllAnswers::LimitReached { bindings: answers },
+        Enum::Continue if solver.budget_hit => AllAnswers::No(Gap::Budget),
+        Enum::Continue if answers.is_empty() => AllAnswers::No(diagnose(program, goals, budget)),
+        Enum::Continue => AllAnswers::Complete { bindings: answers },
+    }
+}
+
+fn project_bindings(
+    query_vars: &[String],
+    subst: &BTreeMap<String, Term>,
+) -> BTreeMap<String, Term> {
+    let mut bindings = BTreeMap::new();
+    for name in query_vars {
+        if let Some(term) = subst.get(name) {
+            bindings.insert(name.clone(), resolve_term(term, subst));
+        } else {
+            bindings.insert(name.clone(), Term::Var(name.clone()));
+        }
+    }
+    bindings
 }
 
 fn diagnose(program: &Program, goals: &[Goal], budget: Budget) -> Gap {
@@ -241,6 +295,13 @@ enum Solve {
     No,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Enum {
+    Continue,
+    Limit,
+    Budget,
+}
+
 struct Solver<'a> {
     program: &'a Program,
     budget: Budget,
@@ -301,6 +362,75 @@ impl Solver<'_> {
             }
         }
         Solve::No
+    }
+
+    fn solve_all(
+        &mut self,
+        goals: &[Goal],
+        subst: &mut BTreeMap<String, Term>,
+        depth: u32,
+        query_vars: &[String],
+        limit: usize,
+        answers: &mut Vec<BTreeMap<String, Term>>,
+    ) -> Enum {
+        if goals.is_empty() {
+            let bindings = project_bindings(query_vars, subst);
+            if answers.iter().any(|seen| seen == &bindings) {
+                return Enum::Continue;
+            }
+            if answers.len() == limit {
+                return Enum::Limit;
+            }
+            answers.push(bindings);
+            return Enum::Continue;
+        }
+        if depth > self.budget.depth || self.steps >= self.budget.steps {
+            self.budget_hit = true;
+            return Enum::Budget;
+        }
+        self.steps += 1;
+        let Goal::Call(goal) = &goals[0];
+        let goal = resolve_term(goal, subst);
+        if let Some(result) = self.comparison(&goal) {
+            return if result {
+                self.solve_all(&goals[1..], subst, depth, query_vars, limit, answers)
+            } else {
+                Enum::Continue
+            };
+        }
+        let Some((pred, arity)) = head_key(&goal) else {
+            return Enum::Continue;
+        };
+        let clauses: Vec<Clause> = self
+            .program
+            .clauses
+            .iter()
+            .filter(|clause| head_key(&clause.head) == Some((pred.clone(), arity)))
+            .cloned()
+            .collect();
+        for clause in clauses {
+            let renamed = self.rename_clause(&clause);
+            let mut trial = subst.clone();
+            if unify(&goal, &renamed.head, &mut trial) {
+                let mut next = renamed
+                    .body
+                    .iter()
+                    .map(|body_goal| {
+                        let Goal::Call(term) = body_goal;
+                        Goal::Call(term.clone())
+                    })
+                    .collect::<Vec<_>>();
+                next.extend_from_slice(&goals[1..]);
+                match self.solve_all(&next, &mut trial, depth + 1, query_vars, limit, answers) {
+                    Enum::Continue => {}
+                    stop => return stop,
+                }
+                if self.budget_hit {
+                    return Enum::Budget;
+                }
+            }
+        }
+        Enum::Continue
     }
 
     fn comparison(&self, goal: &Term) -> Option<bool> {
@@ -374,16 +504,10 @@ fn unify(left: &Term, right: &Term, subst: &mut BTreeMap<String, Term>) -> bool 
         }
         (Term::Atom(a), Term::Atom(b)) => a == b,
         (Term::Int(a), Term::Int(b)) => a == b,
-        (
-            Term::Compound { pred: p1, args: a1 },
-            Term::Compound { pred: p2, args: a2 },
-        ) => {
+        (Term::Compound { pred: p1, args: a1 }, Term::Compound { pred: p2, args: a2 }) => {
             p1 == p2
                 && a1.len() == a2.len()
-                && a1
-                    .iter()
-                    .zip(a2.iter())
-                    .all(|(x, y)| unify(x, y, subst))
+                && a1.iter().zip(a2.iter()).all(|(x, y)| unify(x, y, subst))
         }
         _ => false,
     }

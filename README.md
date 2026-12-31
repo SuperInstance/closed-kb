@@ -84,7 +84,27 @@ Default budget: 10,000 steps and depth 64. Left recursion such as `loop(X) :- lo
 
 Unification has an occurs check. `p(X, X)` does not unify with `p(Y, f(Y))`, because that would require `Y = f(Y)`.
 
-A successful query returns the first binding set only. This engine does not enumerate every answer.
+`query` returns the first binding set only. Call `query_all` when every distinct answer matters.
+
+```rust
+use closed_kb::{parse_program, parse_query, query_all, AllAnswers, Budget};
+
+let program = parse_program("parent(tom, liz).\nparent(tom, bob).").unwrap();
+let goals = parse_query("parent(tom, Child)").unwrap();
+match query_all(&program, &goals, Budget::default(), 8) {
+    AllAnswers::Complete { bindings } => println!("{} answers", bindings.len()),
+    AllAnswers::LimitReached { bindings } => {
+        println!("stopped after {} answers; more exist", bindings.len())
+    }
+    AllAnswers::No(gap) => println!("no {gap:?}"),
+}
+```
+
+`limit` is the maximum number of answers to keep. If another distinct binding set exists after that, the result is `LimitReached`. The collected answers are still returned, so the cutoff is visible.
+
+`query_all` keeps search order and drops a later proof that repeats the same binding set. A finished search with no answers returns the same gap as `query`. If the budget stops the search, the result is `No(Budget)`, even when some answers were already found. Budget means the list is not decided.
+
+Use `query` for a yes-or-no check or the first witness. Use `query_all` to list children, paths, or any other set of bindings.
 
 ## What a yes answer does not prove
 
@@ -93,10 +113,11 @@ A successful query returns the first binding set only. This engine does not enum
 ## For agents
 
 1. Parse with `parse_program` and `parse_query`. A syntax error is not a `No` answer.
-2. On `Answer::No`, branch on the gap. `UnknownPredicate` means the program is incomplete. `NoMatch` means the goal is known and underivable. `Budget` means the search was cut off.
-3. Do not treat `Budget` as a missing fact.
-4. Load facts from `nmea-lift` only through `facts_as_lines`, so atoms stay quoted.
-5. Read [docs/guide.md](docs/guide.md) and [docs/agents.md](docs/agents.md).
+2. Call `query` for the first binding set. Call `query_all` when every distinct answer is required. Pass a `limit`, and treat `LimitReached` as a cutoff, not as a complete list.
+3. On `Answer::No` or `AllAnswers::No`, branch on the gap. `UnknownPredicate` means the program is incomplete. `NoMatch` means the goal is known and underivable. `Budget` means the search was cut off.
+4. Do not treat `Budget` as a missing fact, and do not treat a budget stop during enumeration as a finished empty list.
+5. Load facts from `nmea-lift` only through `facts_as_lines`, so atoms stay quoted.
+6. Read [docs/guide.md](docs/guide.md) and [docs/agents.md](docs/agents.md).
 
 ## Language limits
 

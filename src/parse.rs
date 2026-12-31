@@ -187,7 +187,9 @@ impl<'a> Parser<'a> {
             return Err("expected integer".into());
         }
         let text = &self.src[start..self.pos];
-        let value = text.parse::<i64>().map_err(|_| "integer out of range".to_string())?;
+        let value = text
+            .parse::<i64>()
+            .map_err(|_| "integer out of range".to_string())?;
         Ok(Term::Int(value))
     }
 

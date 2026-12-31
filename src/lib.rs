@@ -1,6 +1,7 @@
 //! Closed-world queries over facts and conjunctive rules.
 //!
 //! Search backtracks. A failed query names the gap.
+//! `query` returns the first binding set. `query_all` enumerates distinct answers.
 //!
 //! ```
 //! use closed_kb::{parse_program, parse_query, query, Answer, Budget, Gap};
@@ -19,11 +20,12 @@ mod parse;
 mod solve;
 
 pub use parse::{parse_program, parse_query, Clause, Goal, Program, Term};
-pub use solve::{query, Answer, Budget, Gap};
+pub use solve::{query, query_all, AllAnswers, Answer, Budget, Gap};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn ask(source: &str, text: &str) -> Answer {
         let program = parse_program(source).unwrap();
@@ -84,8 +86,14 @@ mod tests {
             parent(bob, ann).
             grandparent(X, Z) :- parent(X, Y), parent(Y, Z).
         ";
-        assert!(matches!(ask(first, "grandparent(tom, ann)"), Answer::Yes { .. }));
-        assert!(matches!(ask(second, "grandparent(tom, ann)"), Answer::Yes { .. }));
+        assert!(matches!(
+            ask(first, "grandparent(tom, ann)"),
+            Answer::Yes { .. }
+        ));
+        assert!(matches!(
+            ask(second, "grandparent(tom, ann)"),
+            Answer::Yes { .. }
+        ));
     }
 
     #[test]
@@ -104,6 +112,126 @@ mod tests {
             Answer::No(Gap::NoMatch { goal }) => assert_eq!(goal, "lt(8000, 2000)"),
             other => panic!("expected comparison gap, got {other:?}"),
         }
+    }
+
+    fn ask_all(source: &str, text: &str, limit: usize) -> AllAnswers {
+        let program = parse_program(source).unwrap();
+        let goals = parse_query(text).unwrap();
+        query_all(&program, &goals, Budget::default(), limit)
+    }
+
+    fn child_name(bindings: &BTreeMap<String, Term>) -> &str {
+        match bindings.get("Child") {
+            Some(Term::Atom(name)) => name,
+            other => panic!("expected Child atom, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn query_all_returns_both_children_in_search_order() {
+        let source = "
+            parent(tom, liz).
+            parent(tom, bob).
+        ";
+        match ask_all(source, "parent(tom, Child)", 8) {
+            AllAnswers::Complete { bindings } => {
+                assert_eq!(bindings.len(), 2);
+                assert_eq!(child_name(&bindings[0]), "liz");
+                assert_eq!(child_name(&bindings[1]), "bob");
+            }
+            other => panic!("expected both children, got {other:?}"),
+        }
+        match ask(source, "parent(tom, Child)") {
+            Answer::Yes { bindings } => assert_eq!(child_name(&bindings), "liz"),
+            other => panic!("query must keep the first answer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn query_all_limit_of_one_reports_cutoff() {
+        let source = "
+            parent(tom, liz).
+            parent(tom, bob).
+        ";
+        match ask_all(source, "parent(tom, Child)", 1) {
+            AllAnswers::LimitReached { bindings } => {
+                assert_eq!(bindings.len(), 1);
+                assert_eq!(child_name(&bindings[0]), "liz");
+            }
+            other => panic!("expected limit cutoff, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn query_all_limit_equal_to_answer_count_is_complete() {
+        let source = "
+            parent(tom, liz).
+            parent(tom, bob).
+        ";
+        match ask_all(source, "parent(tom, Child)", 2) {
+            AllAnswers::Complete { bindings } => assert_eq!(bindings.len(), 2),
+            other => panic!("expected a finished pair, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn query_all_collapses_duplicate_binding_sets() {
+        let source = "
+            parent(tom, bob).
+            parent(tom, bob).
+        ";
+        match ask_all(source, "parent(tom, Child)", 8) {
+            AllAnswers::Complete { bindings } => {
+                assert_eq!(bindings.len(), 1);
+                assert_eq!(child_name(&bindings[0]), "bob");
+            }
+            other => panic!("expected one distinct child, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn query_all_empty_finished_search_names_the_gap() {
+        match ask_all("parent(tom, bob).", "parent(tom, ann)", 8) {
+            AllAnswers::No(Gap::NoMatch { goal }) => assert_eq!(goal, "parent(tom, ann)"),
+            other => panic!("expected no match, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn query_all_budget_is_not_a_finished_empty_result() {
+        let program = parse_program("loop(X) :- loop(X).").unwrap();
+        let goals = parse_query("loop(a)").unwrap();
+        let answer = query_all(
+            &program,
+            &goals,
+            Budget {
+                steps: 50,
+                depth: 8,
+            },
+            8,
+        );
+        assert_eq!(answer, AllAnswers::No(Gap::Budget));
+    }
+
+    #[test]
+    fn query_all_budget_after_a_partial_list_is_not_complete() {
+        let source = "
+            ok(a).
+            ok(b) :- loop(a).
+            loop(X) :- loop(X).
+        ";
+        let program = parse_program(source).unwrap();
+        let goals = parse_query("ok(X)").unwrap();
+        let answer = query_all(
+            &program,
+            &goals,
+            Budget {
+                steps: 20,
+                depth: 8,
+            },
+            8,
+        );
+        assert_eq!(answer, AllAnswers::No(Gap::Budget));
     }
 
     #[test]
