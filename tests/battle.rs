@@ -145,7 +145,43 @@ fn enumeration_limit_of_one_reports_cutoff() {
 
 #[test]
 fn bad_syntax_is_rejected() {
-    assert!(parse_program("parent(tom, bob)").is_err());
+    let err = parse_program("parent(tom, bob)").unwrap_err();
+    assert!(err.contains("line 1"), "{err}");
     assert!(parse_query("").is_err());
-    assert!(parse_program("parent(tom, 'unterminated).").is_err());
+    let err = parse_program("parent(tom, 'unterminated).").unwrap_err();
+    assert!(err.contains("line "), "{err}");
+}
+
+#[test]
+fn reserved_builtin_head_is_rejected() {
+    let err = parse_program("lt(1, 2).").unwrap_err();
+    assert!(err.contains("lt/2"), "{err}");
+    assert!(parse_program("lt(1, 2, 3).").is_ok());
+    match ask("lt(1, 2, 3).", "lt(1, 2, 3)") {
+        Answer::Yes { .. } => {}
+        other => panic!("lt/3 remains a user predicate, got {other:?}"),
+    }
+}
+
+#[test]
+fn ground_add_and_sub_bind_the_result() {
+    match ask(
+        "depth_mm(nmea2, 1500).",
+        "depth_mm(nmea2, A), add(A, 1500, D)",
+    ) {
+        Answer::Yes { bindings } => assert_eq!(bindings.get("D"), Some(&Term::Int(3000))),
+        other => panic!("{other:?}"),
+    }
+    match ask("", "sub(8000, -1200, D)") {
+        Answer::Yes { bindings } => assert_eq!(bindings.get("D"), Some(&Term::Int(9200))),
+        other => panic!("{other:?}"),
+    }
+    match ask("", "add(1500, Off, D)") {
+        Answer::No(Gap::NoMatch { goal }) => assert_eq!(goal, "add(1500, Off, D)"),
+        other => panic!("{other:?}"),
+    }
+    match ask("", &format!("add({}, 1, D)", i64::MAX)) {
+        Answer::No(Gap::NoMatch { .. }) => {}
+        other => panic!("overflow must fail, got {other:?}"),
+    }
 }

@@ -51,22 +51,38 @@ pub fn parse_query(source: &str) -> Result<Vec<Goal>, String> {
         parser.skip();
     }
     if !parser.eof() {
-        return Err("trailing query text".into());
+        return Err(parser.error("trailing query text"));
     }
     if goals.is_empty() {
-        return Err("empty query".into());
+        return Err(parser.error("empty query"));
     }
     Ok(goals)
+}
+
+fn reserved_builtin(term: &Term) -> Option<(&str, usize)> {
+    let Term::Compound { pred, args } = term else {
+        return None;
+    };
+    let arity = args.len();
+    match (pred.as_str(), arity) {
+        ("lt" | "le" | "gt" | "ge" | "eq", 2) | ("add" | "sub", 3) => Some((pred.as_str(), arity)),
+        _ => None,
+    }
 }
 
 struct Parser<'a> {
     src: &'a str,
     pos: usize,
+    line: usize,
 }
 
 impl<'a> Parser<'a> {
     fn new(src: &'a str) -> Self {
-        Parser { src, pos: 0 }
+        Parser {
+            src,
+            pos: 0,
+            line: 1,
+        }
     }
 
     fn eof(&self) -> bool {
@@ -80,7 +96,14 @@ impl<'a> Parser<'a> {
     fn bump(&mut self) -> Option<char> {
         let ch = self.peek()?;
         self.pos += ch.len_utf8();
+        if ch == '\n' {
+            self.line += 1;
+        }
         Some(ch)
+    }
+
+    fn error(&self, message: &str) -> String {
+        format!("line {}: {message}", self.line)
     }
 
     fn skip(&mut self) {
@@ -104,16 +127,20 @@ impl<'a> Parser<'a> {
 
     fn clause(&mut self) -> Result<Clause, String> {
         let head = self.callable()?;
+        if let Some((pred, arity)) = reserved_builtin(&head) {
+            return Err(self.error(&format!("reserved predicate {pred}/{arity}")));
+        }
         self.skip();
         let mut body = Vec::new();
         if self.src[self.pos..].starts_with(":-") {
-            self.pos += 2;
+            self.bump();
+            self.bump();
             self.skip();
             body = self.goals()?;
             self.skip();
         }
         if self.peek() != Some('.') {
-            return Err("clause must end with '.'".into());
+            return Err(self.error("clause must end with '.'"));
         }
         self.bump();
         Ok(Clause { head, body })
@@ -154,7 +181,7 @@ impl<'a> Parser<'a> {
                 }
             }
             if self.peek() != Some(')') {
-                return Err("expected ')'".into());
+                return Err(self.error("expected ')'"));
             }
             self.bump();
             Ok(Term::Compound { pred: name, args })
@@ -170,7 +197,7 @@ impl<'a> Parser<'a> {
             Some(ch) if ch == '-' || ch.is_ascii_digit() => self.integer(),
             Some(ch) if ch.is_ascii_uppercase() || ch == '_' => Ok(Term::Var(self.name()?)),
             Some(ch) if ch.is_ascii_lowercase() => self.callable(),
-            _ => Err("expected a term".into()),
+            _ => Err(self.error("expected a term")),
         }
     }
 
@@ -184,12 +211,12 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         if self.pos == digits {
-            return Err("expected integer".into());
+            return Err(self.error("expected integer"));
         }
         let text = &self.src[start..self.pos];
         let value = text
             .parse::<i64>()
-            .map_err(|_| "integer out of range".to_string())?;
+            .map_err(|_| self.error("integer out of range"))?;
         Ok(Term::Int(value))
     }
 
@@ -199,7 +226,7 @@ impl<'a> Parser<'a> {
             Some(ch) if ch.is_ascii_alphabetic() || ch == '_' => {
                 self.bump();
             }
-            _ => return Err("expected a name".into()),
+            _ => return Err(self.error("expected a name")),
         }
         while matches!(self.peek(), Some(ch) if ch.is_ascii_alphanumeric() || ch == '_') {
             self.bump();
@@ -221,7 +248,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 Some(ch) => out.push(ch),
-                None => return Err("unterminated quoted atom".into()),
+                None => return Err(self.error("unterminated quoted atom")),
             }
         }
     }

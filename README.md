@@ -55,6 +55,12 @@ Variables start with an uppercase letter or `_`. Atoms start with a lowercase le
 
 Comparisons are `lt`, `le`, `gt`, `ge`, and `eq`. Both sides must be ground integers. `lt(D, 2000)` fails while `D` is unbound. It does not search for a number.
 
+Arithmetic is `add/3` and `sub/3`. The first two arguments must be ground integers. The third argument succeeds when it is unbound, and is then bound to the checked `i64` result, or when it already equals that result. Overflow is a failed goal, not a wrap. These builtins do not search for a missing addend: `add(1500, Off, D)` fails while `Off` is unbound, and the gap names that goal. There is no `is/2`, no lists, and no floating point.
+
+A clause head may not be a reserved builtin: `lt/2`, `le/2`, `gt/2`, `ge/2`, `eq/2`, `add/3`, or `sub/3`. `parse_program` rejects that clause and names the reserved predicate. The same name with a different arity, such as `lt/3`, remains a user predicate. Query goals still call the builtins.
+
+Parse errors include a line number when the parser can know it, as `line N:` followed by the rest of the message.
+
 ## Level 3 — backtracking
 
 ```prolog
@@ -74,7 +80,7 @@ A failed query returns one gap:
 
 | Gap | When |
 |---|---|
-| `UnknownPredicate { pred, arity }` | no clause head and no comparison builtin has that name and arity, including predicates reached through rule bodies |
+| `UnknownPredicate { pred, arity }` | no clause head and no builtin has that name and arity, including predicates reached through rule bodies |
 | `NoMatch { goal }` | the inner goal that blocked the query, with variables replaced by values already bound |
 | `Budget` | the step or depth limit stopped the search |
 
@@ -112,7 +118,7 @@ Use `query` for a yes-or-no check or the first witness. Use `query_all` to list 
 
 ## For agents
 
-1. Parse with `parse_program` and `parse_query`. A syntax error is not a `No` answer.
+1. Parse with `parse_program` and `parse_query`. A syntax error is not a `No` answer. The error names a line when the parser can know it. A reserved builtin head is a parse error.
 2. Call `query` for the first binding set. Call `query_all` when every distinct answer is required. Pass a `limit`, and treat `LimitReached` as a cutoff, not as a complete list.
 3. On `Answer::No` or `AllAnswers::No`, branch on the gap. `UnknownPredicate` means the program is incomplete. `NoMatch` means the goal is known and underivable. `Budget` means the search was cut off.
 4. Do not treat `Budget` as a missing fact, and do not treat a budget stop during enumeration as a finished empty list.
@@ -121,7 +127,7 @@ Use `query` for a yes-or-no check or the first witness. Use `query_all` to list 
 
 ## Language limits
 
-No cut, no lists, no disjunction, no negation, no `assert`, no floating point. Conjunction is the comma. Each clause ends with `.`. Comments start with `%`.
+No cut, no lists, no disjunction, no negation, no `assert`, no `is/2`, no floating point. Conjunction is the comma. Each clause ends with `.`. Comments start with `%`.
 
 ## License
 

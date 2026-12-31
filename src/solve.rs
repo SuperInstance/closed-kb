@@ -171,7 +171,7 @@ fn explain(
     let Goal::Call(term) = goal;
     let resolved = resolve_term(term, subst);
     if let Term::Compound { pred, args } = &resolved {
-        if args.len() == 2 && matches!(pred.as_str(), "lt" | "le" | "gt" | "ge" | "eq") {
+        if is_builtin(pred, args.len()) {
             return Gap::NoMatch {
                 goal: render_term(&resolved),
             };
@@ -261,6 +261,9 @@ fn unknown_in_query(program: &Program, goals: &[Goal]) -> Option<Gap> {
     for name in ["lt", "le", "gt", "ge", "eq"] {
         known.insert((name.to_string(), 2));
     }
+    for name in ["add", "sub"] {
+        known.insert((name.to_string(), 3));
+    }
     let mut stack: Vec<Term> = goals
         .iter()
         .map(|goal| match goal {
@@ -322,7 +325,7 @@ impl Solver<'_> {
         self.steps += 1;
         let Goal::Call(goal) = &goals[0];
         let goal = resolve_term(goal, subst);
-        if let Some(result) = self.comparison(&goal) {
+        if let Some(result) = self.builtin(&goal, subst) {
             return if result {
                 self.solve(&goals[1..], subst, depth)
             } else {
@@ -391,7 +394,7 @@ impl Solver<'_> {
         self.steps += 1;
         let Goal::Call(goal) = &goals[0];
         let goal = resolve_term(goal, subst);
-        if let Some(result) = self.comparison(&goal) {
+        if let Some(result) = self.builtin(&goal, subst) {
             return if result {
                 self.solve_all(&goals[1..], subst, depth, query_vars, limit, answers)
             } else {
@@ -433,28 +436,11 @@ impl Solver<'_> {
         Enum::Continue
     }
 
-    fn comparison(&self, goal: &Term) -> Option<bool> {
-        let Term::Compound { pred, args } = goal else {
-            return None;
-        };
-        if args.len() != 2 {
-            return None;
+    fn builtin(&self, goal: &Term, subst: &mut BTreeMap<String, Term>) -> Option<bool> {
+        if let Some(result) = comparison(goal) {
+            return Some(result);
         }
-        let op = pred.as_str();
-        if !matches!(op, "lt" | "le" | "gt" | "ge" | "eq") {
-            return None;
-        }
-        let (Term::Int(left), Term::Int(right)) = (&args[0], &args[1]) else {
-            return Some(false);
-        };
-        Some(match op {
-            "lt" => left < right,
-            "le" => left <= right,
-            "gt" => left > right,
-            "ge" => left >= right,
-            "eq" => left == right,
-            _ => false,
-        })
+        arithmetic(goal, subst)
     }
 
     fn rename_clause(&mut self, clause: &Clause) -> Clause {
@@ -488,6 +474,62 @@ impl Solver<'_> {
             other => other.clone(),
         }
     }
+}
+
+fn is_builtin(pred: &str, arity: usize) -> bool {
+    matches!(
+        (pred, arity),
+        ("lt" | "le" | "gt" | "ge" | "eq", 2) | ("add" | "sub", 3)
+    )
+}
+
+fn comparison(goal: &Term) -> Option<bool> {
+    let Term::Compound { pred, args } = goal else {
+        return None;
+    };
+    if args.len() != 2 {
+        return None;
+    }
+    let op = pred.as_str();
+    if !matches!(op, "lt" | "le" | "gt" | "ge" | "eq") {
+        return None;
+    }
+    let (Term::Int(left), Term::Int(right)) = (&args[0], &args[1]) else {
+        return Some(false);
+    };
+    Some(match op {
+        "lt" => left < right,
+        "le" => left <= right,
+        "gt" => left > right,
+        "ge" => left >= right,
+        "eq" => left == right,
+        _ => false,
+    })
+}
+
+fn arithmetic(goal: &Term, subst: &mut BTreeMap<String, Term>) -> Option<bool> {
+    let Term::Compound { pred, args } = goal else {
+        return None;
+    };
+    if args.len() != 3 {
+        return None;
+    }
+    let op = pred.as_str();
+    if !matches!(op, "add" | "sub") {
+        return None;
+    }
+    let (Term::Int(left), Term::Int(right)) = (&args[0], &args[1]) else {
+        return Some(false);
+    };
+    let result = match op {
+        "add" => left.checked_add(*right),
+        "sub" => left.checked_sub(*right),
+        _ => None,
+    };
+    let Some(result) = result else {
+        return Some(false);
+    };
+    Some(unify(&args[2], &Term::Int(result), subst))
 }
 
 fn unify(left: &Term, right: &Term, subst: &mut BTreeMap<String, Term>) -> bool {

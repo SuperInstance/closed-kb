@@ -4,6 +4,16 @@
 
 The store contains only the clauses you loaded. `parent(tom, ann)` fails when the only parent fact is `parent(tom, bob)`. The failure is useful only because the gap names `parent(tom, ann)`. An unknown name, `mother/2`, means the program never defined that predicate. Those two repairs are different: one adds a fact, the other adds a predicate.
 
+## Builtins
+
+Comparisons `lt/2`, `le/2`, `gt/2`, `ge/2`, and `eq/2` succeed only when both sides are ground integers. Arithmetic `add/3` and `sub/3` succeed only when the first two arguments are ground integers and the third is unbound or equal to the checked `i64` result. An unbound third argument is bound to that result. Overflow fails the goal. An unbound addend fails, and the gap names that `add` or `sub` goal. These builtins do not search for a missing number.
+
+A program clause whose head is one of those reserved name-and-arity pairs is rejected at parse time. The error names the reserved predicate, for example `lt/2`. A different arity is not reserved: `lt(1, 2, 3).` is a user fact. Before this rule, a fact `lt(1, 2).` parsed and was ignored, because the builtin ran before clause search.
+
+## Parse errors
+
+`parse_program` and `parse_query` return a string. When the parser can know the line, the string starts with `line N:`. A missing `.` on the first line reports line 1. The same error on the second clause reports line 2. Comments and blank lines count.
+
 ## How a gap is chosen
 
 The solver first tries the whole query with backtracking. If that fails, it finds the first query goal that cannot succeed after the goals before it have succeeded. If that goal is a rule, it walks into the rule body and reports the inner goal. Variables are replaced by the values already bound, so a failed depth check can read `ge(1500, 2000)` rather than `ge(D, 2000)`.
