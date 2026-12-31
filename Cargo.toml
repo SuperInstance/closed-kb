@@ -1,0 +1,21 @@
+[package]
+name = "closed-kb"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+license = "MIT OR Apache-2.0"
+description = "Closed-world fact and rule queries with backtracking and a named gap."
+readme = "README.md"
+repository = "https://github.com/SuperInstance/closed-kb"
+homepage = "https://github.com/SuperInstance/closed-kb"
+keywords = ['prolog', 'logic', 'query']
+categories = ['data-structures']
+
+[lib]
+name = "closed_kb"
+path = "src/lib.rs"
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
