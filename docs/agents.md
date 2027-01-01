@@ -37,3 +37,7 @@
 ## Out of scope
 
 Document retrieval, NMEA parsing, hardware emission, and open-world reasoning.
+
+## Does not prove
+
+`Yes` is closed-world derivation. It does not prove document retrieval, sensor truth, or an open-world unknown.

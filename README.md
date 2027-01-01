@@ -1,5 +1,7 @@
 # closed-kb
 
+[Source](https://github.com/SuperInstance/closed-kb) · [API docs](https://docs.rs/closed-kb) · [crates.io](https://crates.io/crates/closed-kb)
+
 `closed-kb` answers questions over facts and rules that are already written. The world is closed: a predicate that exists, with no matching clause, is a failed match. A predicate that was never defined is a different failure. Search backtracks, so the order of facts does not hide a later answer.
 
 This crate does not read documents, lift NMEA, or open a network endpoint.
@@ -128,6 +130,13 @@ Use `query` for a yes-or-no check or the first witness. Use `query_all` to list 
 ## Language limits
 
 No cut, no lists, no disjunction, no negation, no `assert`, no `is/2`, no floating point. Conjunction is the comma. Each clause ends with `.`. Comments start with `%`.
+
+## Related crates
+
+- [`nmea-lift`](https://crates.io/crates/nmea-lift): writes boat-instrument facts this crate can query
+- [`vcd-facts`](https://crates.io/crates/vcd-facts): writes simulation facts this crate can query
+- [`clock-step`](https://crates.io/crates/clock-step): takes a yes from here as its `permit`
+- [`frozen-guard`](https://crates.io/crates/frozen-guard): checks a yes-or-no rule on every input instead
 
 ## License
 
