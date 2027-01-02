@@ -118,7 +118,7 @@ Use `query` for a yes-or-no check or the first witness. Use `query_all` to list 
 
 `Yes` means the written clauses derive the query under the closed-world rule. It does not mean a document was retrieved, a sensor was right, or a missing fact was merely unknown to the author. If the fact was never written, the closed world treats it as absent.
 
-`Yes` does not mean the fact is current. Facts have no age, and one old fact is enough. Given readings over time, `ok(S) :- depth_mm(S, D), ge(D, 2000).` and the query `ok(S)` still answer yes from an old deep reading after a newer shallow one, and after the instrument stops. If the answer drives an action, give `parse_program` only the newest reading from each instrument, and leave it out once it is too old.
+`Yes` does not mean the fact is current. Facts have no age, and one old fact is enough. Given readings over time, `ok(S) :- depth_mm(S, D), ge(D, 2000).` and the query `ok(S)` still answer yes from an old deep reading after a newer shallow one, and after the instrument stops. If the answer drives an action, give `parse_program` only the newest reading from each instrument, and leave it out once it is too old. [`newest-only`](https://crates.io/crates/newest-only) keeps just the newest reading and drops it when it is too old.
 
 ## For agents
 
